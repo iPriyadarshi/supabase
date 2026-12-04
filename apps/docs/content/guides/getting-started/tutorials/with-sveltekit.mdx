@@ -1,279 +1,242 @@
 ---
-title: 'Build a User Management App with SvelteKit'
-description: 'Learn how to use Supabase in your SvelteKit App.'
+title: 'Tutorial: Build user management in SvelteKit'
+description: 'Build a SvelteKit app where users sign in with a magic link, edit a profile, and upload a photo, and learn how to keep a Supabase Auth session in cookies.'
+timeEstimate: 45
 ---
 
-<$Partial path="quickstart_intro.mdx" />
+Learn how to build a SvelteKit app with passwordless accounts and a profile page for each user. When you finish, you'll have a working app where people sign in with a [magic link](/docs/guides/auth/auth-email-passwordless#with-magic-link) sent to their email, fill in their name and website, and upload a profile photo. You'll also know how to keep a user's session in cookies, so code on the server and in the browser can both tell who's signed in. That's the pattern you'll use in any SvelteKit app with Supabase.
 
-![Supabase User Management example](/docs/img/user-management-demo.png)
+Along the way, you'll use [Supabase Auth](/docs/guides/auth) to sign users in, a [Postgres table](/docs/guides/database/overview) that [Row Level Security](/docs/guides/database/postgres/row-level-security) protects to store their profiles, and [Supabase Storage](/docs/guides/storage) to keep their photos.
 
-<Admonition type="note">
+Go at your own pace. Each phase ends with a result you can check, so you always know you're on track. You can find the [complete example on GitHub](https://github.com/supabase/supabase/tree/master/examples/user-management/sveltekit-user-management).
 
-If you get stuck while working through this guide, you can find the [full example on GitHub](https://github.com/supabase/supabase/tree/master/examples/user-management/sveltekit-user-management).
+![The finished app's account page in a browser: a profile photo with an Upload button, above Email, Name, and Website fields, an Update button, and a Sign out button.](/docs/img/user-management-demo.png)
 
-</Admonition>
+## Prerequisites
+
+You need the following before you start:
+
+- A Supabase account. To create one, go to the [Supabase Dashboard](/dashboard).
+- [Node.js](https://nodejs.org) and npm.
+- Basic knowledge of Svelte and TypeScript, such as how to write a component.
+
+## 1. Set up the project [#project-setup]
 
 <$Partial path="project_setup.mdx" variables={{ "framework": "sveltekit", "tab": "frameworks" }} />
 
-## Building the app
+Open the [Table Editor](/dashboard/project/_/editor). The `profiles` table is there, with no rows yet. Notice that the starter SQL also turned on Row Level Security for the table, so each user can update only their own profile.
 
-Start building the Svelte app from scratch.
+## 2. Create the app [#create-the-app]
 
-### Initialize a Svelte app
+Create a SvelteKit app and connect it to your project.
 
-Use the [SvelteKit Skeleton Project](https://svelte.dev/docs/kit) to initialize an app called `supabase-sveltekit` (for this tutorial, select "SvelteKit minimal" and use TypeScript):
+1. Use the [`sv` CLI](https://svelte.dev/docs/kit) to create an app called `supabase-sveltekit`. When it asks, select **SvelteKit minimal** and TypeScript:
 
-```bash
-npx sv create supabase-sveltekit
-cd supabase-sveltekit
-npm install
-```
+   ```bash
+   npx sv create supabase-sveltekit
+   cd supabase-sveltekit
+   npm install
+   ```
 
-Then install the Supabase client library: [supabase-js](https://github.com/supabase/supabase-js)
+2. Install [supabase-js](/docs/reference/javascript/introduction), the JavaScript client library:
 
-```bash
-npm install @supabase/supabase-js
-```
+   ```bash
+   npm install @supabase/supabase-js
+   ```
 
-And finally, save the environment variables in a `.env` file.
-All you need are the `PUBLIC_SUPABASE_URL` and the key that you copied [earlier](#get-api-details).
+3. Create a `.env` file at the root of the project, with the API URL and the key that you copied [earlier](#get-api-details):
 
-<$CodeTabs>
+   ```bash .env
+   PUBLIC_SUPABASE_URL="YOUR_SUPABASE_URL"
+   PUBLIC_SUPABASE_PUBLISHABLE_KEY="YOUR_SUPABASE_PUBLISHABLE_KEY"
+   ```
 
-```bash name=.env
-PUBLIC_SUPABASE_URL="YOUR_SUPABASE_URL"
-PUBLIC_SUPABASE_PUBLISHABLE_KEY="YOUR_SUPABASE_PUBLISHABLE_KEY"
-```
+   SvelteKit exposes [variables that start with `PUBLIC_`](https://svelte.dev/docs/kit/$env-static-public) to the browser. That's safe, because the [publishable key](/docs/guides/getting-started/api-keys) is restricted, and Row Level Security protects the `profiles` table.
 
-</$CodeTabs>
+4. Create `src/styles.css` with the [stylesheet from the example](https://raw.githubusercontent.com/supabase/supabase/master/examples/user-management/sveltekit-user-management/src/styles.css), so your app looks like the screenshot.
 
-### App styling (optional)
+5. Start the app:
 
-An optional step is to update the CSS file `src/styles.css` to make the app look nice.
-You can find the full contents of this file [in the example repository](https://raw.githubusercontent.com/supabase/supabase/master/examples/user-management/sveltekit-user-management/src/styles.css).
+   ```bash
+   npm run dev
+   ```
 
-### Creating a Supabase client for SSR
+Open [localhost:5173](http://localhost:5173). The SvelteKit starter page loads. Keep the dev server running for the rest of the tutorial.
 
-The `ssr` package configures Supabase to use Cookies, which are required for server-side languages and frameworks.
+## 3. Keep the session in cookies [#server-side-auth]
 
-Install the SSR package:
+SvelteKit loads data on the server, which can't read the browser's storage, so the app keeps the user's session in cookies instead. The [`@supabase/ssr`](/docs/guides/auth/server-side/creating-a-client) package configures Supabase to store [sessions](/docs/guides/auth/sessions) in cookies, so the session is available to every page, layout, server route, and hook. To learn how Auth works when pages render on the server, see [Server-side rendering](/docs/guides/auth/server-side).
 
-```bash
-npm install @supabase/ssr
-```
+1. Install the package:
 
-Creating a Supabase client with the `ssr` package automatically configures it to use Cookies. This means the user's session is available throughout the entire SvelteKit stack - page, layout, server, and hooks.
+   ```bash
+   npm install @supabase/ssr
+   ```
 
-Add the code below to a `src/hooks.server.ts` file to initialize the client on the server:
+2. Create `src/hooks.server.ts`, a [server hook](https://svelte.dev/docs/kit/hooks#Server-hooks) that calls `createServerClient` to create a Supabase client for each request:
 
-<$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/hooks.server.ts"
+   lines={[[1, -1]]}
+   meta="name=src/hooks.server.ts"
+   />
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/hooks.server.ts"
-lines={[[1, -1]]}
-meta="name=src/hooks.server.ts"
-/>
+   <$Partial path="get_session_warning.mdx" />
 
-</$CodeTabs>
+3. Update `src/app.d.ts`, so TypeScript knows the type of `event.locals.supabase`:
 
-<$Partial path="get_session_warning.mdx" />
-{/* TODO: Change when adding JS autoconversion */}
-As this tutorial uses TypeScript the compiler complains about `event.locals.supabase`. You can fix this by updating the `src/app.d.ts` with the content below:
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/app.d.ts"
+   lines={[[1, -1]]}
+   meta="name=src/app.d.ts"
+   />
 
-<$CodeTabs>
+4. Create `src/routes/+layout.server.ts`, a [`load` function](https://svelte.dev/docs/kit/load) that passes the session from the server to the pages:
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/app.d.ts"
-lines={[[1, -1]]}
-meta="name=src/app.d.ts"
-/>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/+layout.server.ts"
+   lines={[[1, -1]]}
+   meta="name=src/routes/+layout.server.ts"
+   />
 
-</$CodeTabs>
+   The running dev server generates the `./$types` files that this file and the next one import.
 
-Create a new `src/routes/+layout.server.ts` file to handle the session on the server-side.
+5. Create `src/routes/+layout.ts`, which creates the `supabase` client and reads the user with [`getClaims`](/docs/reference/javascript/auth-getclaims):
 
-<$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/+layout.ts"
+   lines={[[1, -1]]}
+   meta="name=src/routes/+layout.ts"
+   />
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/+layout.server.ts"
-lines={[[1, -1]]}
-meta="name=src/routes/+layout.server.ts"
-/>
+6. Create `src/routes/+layout.svelte`, which listens for sign-ins and sign-outs with [`onAuthStateChange`](/docs/reference/javascript/auth-onauthstatechange) and reloads the page's data when they happen:
 
-</$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/+layout.svelte"
+   lines={[[1, -1]]}
+   meta="name=src/routes/+layout.svelte"
+   />
 
-<Admonition type="note">
+Reload [localhost:5173](http://localhost:5173). The page loads with the styles from `src/styles.css`, which the layout imports. If the page shows an error about the Supabase URL or key, check the variable names in `.env`.
 
-Start the dev server (`npm run dev`) to generate the `./$types` files we are referencing in our project.
+## 4. Add magic link sign-in [#sign-in]
 
-</Admonition>
+Add a sign-in page where people enter their email, and Supabase Auth sends them a link that signs them in. The same page signs up new users, so nobody needs a password.
 
-Create a new `src/routes/+layout.ts` file to handle the session and the `supabase` object on the client-side.
+1. Replace the contents of `src/routes/+page.svelte` with the sign-in form:
 
-<$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/+page.svelte"
+   lines={[[1, -1]]}
+   meta="name=src/routes/+page.svelte"
+   />
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/+layout.ts"
-lines={[[1, -1]]}
-meta="name=src/routes/+layout.ts"
-/>
+2. Create `src/routes/+page.server.ts`, a [form action](https://svelte.dev/docs/kit/form-actions) that sends the magic link with [`signInWithOtp`](/docs/reference/javascript/auth-signinwithotp) when someone submits the form:
 
-</$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/+page.server.ts"
+   lines={[[1, -1]]}
+   meta="name=src/routes/+page.server.ts"
+   />
 
-Create `src/routes/+layout.svelte`:
+3. Change the email templates, so their links send a token hash to your app:
 
-<$CodeTabs>
+   1. Go to the [**Auth** > **Emails**](/dashboard/project/_/auth/templates) page in the Dashboard.
+   2. Select the **Confirm signup** template.
+   3. Change `{{ .ConfirmationURL }}` to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
+   4. Repeat the previous step for the **Magic link** template.
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/+layout.svelte"
-lines={[[1, -1]]}
-meta="name=src/routes/+layout.svelte"
-/>
+   To learn what each [template variable](/docs/guides/auth/auth-email-templates#terminology) holds, or to change how other emails look, see [Email templates](/docs/guides/auth/auth-email-templates).
 
-</$CodeTabs>
+4. Go to [**Authentication** > **URL Configuration**](/dashboard/project/_/auth/url-configuration), and change the **Site URL** to `http://localhost:5173/`. The templates build their links from the [Site URL](/docs/guides/auth/redirect-urls), which uses port `3000` by default, and SvelteKit's dev server runs on port `5173`.
 
-### Set up a sign-in page
+5. Create `src/routes/auth/confirm/+server.ts`, the [server route](https://svelte.dev/docs/kit/routing#server) the email links to. It exchanges the `token_hash` for a session with [`verifyOtp`](/docs/reference/javascript/auth-verifyotp), stores the session in cookies, and redirects the user to the `account` page, or to the error page if the exchange fails:
 
-Create a magic link sign-in/sign-up page for your application by updating the `routes/+page.svelte` file:
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/auth/confirm/+server.ts"
+   lines={[[1, -1]]}
+   meta="name=src/routes/auth/confirm/+server.ts"
+   />
 
-<$CodeTabs>
+6. Create `src/routes/auth/error/+page.svelte`, the error page:
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/+page.svelte"
-lines={[[1, -1]]}
-meta="name=src/routes/+page.svelte"
-/>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/auth/error/+page.svelte"
+   lines={[[1, -1]]}
+   meta="name=src/routes/auth/error/+page.svelte"
+   />
 
-</$CodeTabs>
+Open [localhost:5173](http://localhost:5173). The sign-in page shows an email field and a **Send magic link** button.
 
-Create a `src/routes/+page.server.ts` file that handles the magic link form when submitted.
+![The sign-in page in a browser: a Supabase + Svelte heading, an email field, and a Send magic link button.](/docs/img/supabase-svelte-demo.png)
 
-<$CodeTabs>
+Enter your email and select **Send magic link**. The page tells you to check your email, and the email arrives. Don't select its link yet: it goes to the `account` page, which you build next.
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/+page.server.ts"
-lines={[[1, -1]]}
-meta="name=src/routes/+page.server.ts"
-/>
+## 5. Add the account page [#account-page]
 
-</$CodeTabs>
+Add the page where a signed-in user edits their profile and signs out.
 
-#### Email template
+1. Create `src/routes/account/+page.svelte`, a form for the user's profile:
 
-Change the email template to support a server-side authentication flow.
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/account/+page.svelte"
+   lines={[[1, 3], [6, 12], [15, 38], [49, -1]]}
+   meta="name=src/routes/account/+page.svelte"
+   />
 
-Before proceeding, change the email template to support sending a token hash:
+2. Create `src/routes/account/+page.server.ts`. Its `load` function loads the profile on the server with [`select`](/docs/reference/javascript/select). Its `actions` object handles the form's **Update** button with [`upsert`](/docs/reference/javascript/upsert), and its **Sign Out** button with [`signOut`](/docs/reference/javascript/auth-signout):
 
-- Go to the [**Auth** > **Emails**](/dashboard/project/_/auth/templates) page in the project dashboard.
-- Select the **Confirm signup** template.
-- Change `{{ .ConfirmationURL }}` to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
-- Repeat the previous step for **Magic link** template.
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/account/+page.server.ts"
+   lines={[[1, -1]]}
+   meta="name=src/routes/account/+page.server.ts"
+   />
 
-<Admonition type="note" title="Did you know?">
+Select the link in the email. The account page opens with your email filled in. Enter a name, select **Update**, and open the `profiles` table in the [Table Editor](/dashboard/project/_/editor). Your row has the name you entered.
 
-You can also customize emails sent out to new users, including the email's looks, content, and query parameters. Check out the [settings of your project](/dashboard/project/_/auth/templates).
+Notice that your row existed before you selected **Update**. A [trigger](/docs/guides/auth/managing-user-data#accessing-user-data-via-api) in the starter SQL creates a profile for each new user. If the link opens the error page, check that you changed both email templates in phase 4.
 
-</Admonition>
+## 6. Add profile photos [#profile-photos]
 
-#### Confirmation endpoint
+Let users upload a profile photo to the `avatars` [bucket](/docs/guides/storage/buckets/fundamentals) that the starter SQL created in [Storage](/docs/guides/storage).
 
-As this is a [server-side rendering](/docs/guides/auth/server-side) (SSR) environment, you need to create a server endpoint responsible for exchanging the `token_hash` for a session.
+1. Create `src/routes/account/Avatar.svelte`, an upload widget. It sends the chosen file to the bucket with [`upload`](/docs/reference/javascript/storage-from-upload), and shows the current photo with [`download`](/docs/reference/javascript/storage-from-download):
 
-The following code snippet performs the following steps:
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/account/Avatar.svelte"
+   lines={[[1, -1]]}
+   meta="name=src/routes/account/Avatar.svelte"
+   />
 
-- Retrieves the `token_hash` sent back from the [Supabase Auth](/docs/guides/auth) server using the `token_hash` query parameter.
-- Exchanges this `token_hash` for a session, which you store in storage (in this case, cookies).
-- Finally, redirect the user to the `account` page or the `error` page.
+2. Update `src/routes/account/+page.svelte` to show the widget:
 
-<$CodeTabs>
+   <$CodeSample
+   path="/user-management/sveltekit-user-management/src/routes/account/+page.svelte"
+   lines={[[1, -1]]}
+   meta="name=src/routes/account/+page.svelte"
+   />
 
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/auth/confirm/+server.ts"
-lines={[[1, -1]]}
-meta="name=src/routes/auth/confirm/+server.ts"
-/>
+Open [localhost:5173/account](http://localhost:5173/account), select **Upload**, and choose an image. The photo appears at the top of the form.
 
-</$CodeTabs>
+Open the `avatars` bucket on the [Storage](/dashboard/project/_/storage/buckets) page. Your image is there, and your `profiles` row has its path in `avatar_url`. To learn who can read and write the bucket, see [Storage access control](/docs/guides/storage/security/access-control).
 
-#### Authentication error page
+## Result
 
-If there is an error with confirming the token, redirect the user to an error page.
+You built a SvelteKit app where users sign in with a magic link, edit a profile, and upload a photo. In building it, you practiced the following skills:
 
-<$CodeTabs>
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/auth/error/+page.svelte"
-lines={[[1, -1]]}
-meta="name=src/routes/auth/error/+page.svelte"
-/>
+- Keeping a Supabase Auth session in cookies, so both server and browser code can read it.
+- Signing users in with a magic link, confirmed on the server with a token hash.
+- Reading and writing a table that Row Level Security protects.
+- Uploading files to a Storage bucket.
 
-</$CodeTabs>
+To try the skills on your own, add a `bio` column to the `profiles` table and a field for it on the account page.
 
-#### Account page
+## Next steps
 
-After a user signs in, they need to be able to edit their profile details page.
-Create a new `src/routes/account/+page.svelte` file with the content below.
+The following pages take the app further:
 
-<$CodeTabs>
-
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/account/+page.svelte"
-lines={[[1, 3],[6,12],[15,38],[49,-1]]}
-meta="name=src/routes/account/+page.svelte"
-/>
-
-</$CodeTabs>
-
-Now, create the associated `src/routes/account/+page.server.ts` file that handles loading data from the server through the `load` function
-and handle all form actions through the `actions` object.
-
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/account/+page.server.ts"
-lines={[[1, -1]]}
-meta="name=src/routes/account/+page.server.ts"
-/>
-
-## Profile photos
-
-Next, add a way for users to upload a profile photo. Supabase configures every project with [Storage](/docs/guides/storage) for managing large files like photos and videos.
-
-### Create an upload widget
-
-Start by creating a new component called `Avatar.svelte` in the `src/routes/account` directory:
-
-<$CodeTabs>
-
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/account/Avatar.svelte"
-lines={[[1, -1]]}
-meta="name=src/routes/account/Avatar.svelte"
-/>
-
-</$CodeTabs>
-
-### Update the account page
-
-With the Avatar component created, update `src/routes/account/+page.svelte` to include it:
-
-<$CodeTabs>
-
-<$CodeSample
-path="/user-management/sveltekit-user-management/src/routes/account/+page.svelte"
-lines={[[1, -1]]}
-meta="name=src/routes/account/+page.svelte"
-/>
-
-</$CodeTabs>
-
-### Launch!
-
-With all the pages in place, run this command in a terminal:
-
-```bash
-npm run dev
-```
-
-And then open the browser to [localhost:5173](http://localhost:5173) and you should see the completed app.
-
-![Supabase Svelte](/docs/img/supabase-svelte-demo.png)
-
-At this stage you have a fully functional application!
+- [Passwordless email sign-in](/docs/guides/auth/auth-email-passwordless): send a one-time code instead of a link.
+- [Complete example on GitHub](https://github.com/supabase/supabase/tree/master/examples/user-management/sveltekit-user-management): compare it with your code.
+- [Server-side rendering](/docs/guides/auth/server-side): learn how Supabase Auth works when pages render on the server.
+- [User sessions](/docs/guides/auth/sessions): learn what a session holds and how its tokens refresh.
+- [Row Level Security](/docs/guides/database/postgres/row-level-security): learn how the starter SQL's policies protect each profile.
